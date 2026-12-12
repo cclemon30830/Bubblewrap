@@ -1,0 +1,1009 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Destress</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Nunito:wght@400;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#26304a;
+    --muted:#5d6785;
+    --bg:#dbe6ee;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{
+    display:flex;flex-direction:column;height:100dvh;overflow:hidden;
+    background:var(--bg);color:var(--ink);transition:background .6s;
+    font:400 16px/1.4 "Nunito",system-ui,sans-serif;
+    -webkit-tap-highlight-color:transparent;
+  }
+  button{font:inherit;color:inherit;cursor:pointer}
+  :is(button,canvas):focus-visible{outline:3px solid var(--ink);outline-offset:3px}
+
+  header{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:12px 18px 4px;
+  }
+  h1{margin:0;font:600 30px/1 "Fredoka",system-ui,sans-serif}
+  .tag{margin:4px 0 0;color:var(--muted);font-size:14px}
+  #soundBtn{
+    border:2px solid var(--ink);background:transparent;border-radius:999px;
+    padding:7px 14px;font:600 14px/1 "Fredoka",system-ui,sans-serif;
+  }
+  #soundBtn[aria-pressed="true"]{background:var(--ink);color:#fff}
+
+  #stage{flex:1;min-height:0;position:relative}
+  #cv{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:pointer}
+  #hint{
+    position:absolute;left:50%;top:8px;transform:translateX(-50%);
+    margin:0;padding:7px 16px;border-radius:999px;background:rgba(255,255,255,.78);
+    font-size:14px;text-align:center;max-width:calc(100% - 24px);
+    pointer-events:none;transition:opacity .5s;z-index:2;
+  }
+  #hint.gone{opacity:0}
+
+  footer{
+    display:grid;gap:10px;padding:8px 12px calc(12px + env(safe-area-inset-bottom));
+  }
+  .row{display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap}
+  .sw{
+    width:32px;height:32px;padding:0;border-radius:50%;border:3px solid transparent;
+    background-clip:padding-box;box-shadow:inset 0 -3px 0 rgba(0,0,0,.12);
+  }
+  .sw[aria-pressed="true"]{border-color:var(--ink)}
+  #reset{
+    border:2px solid var(--ink);background:transparent;border-radius:999px;
+    padding:6px 14px;font:600 14px/1 "Fredoka",system-ui,sans-serif;margin-left:6px;
+  }
+  #reset:hover,#soundBtn:hover{background:rgba(38,48,74,.1)}
+  #soundBtn[aria-pressed="true"]:hover{background:#3a4568}
+
+  #tabs{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;max-width:760px;width:100%;margin:0 auto}
+  .tab{
+    display:flex;align-items:center;justify-content:center;gap:8px;min-width:0;
+    padding:11px 8px;border-radius:16px;border:0;background:rgba(255,255,255,.6);
+    font:600 15px/1.1 "Fredoka",system-ui,sans-serif;text-align:center;
+  }
+  .tab:hover{background:rgba(255,255,255,.9)}
+  .tab[aria-pressed="true"]{background:var(--ink);color:#fff}
+  .dot{flex:none;width:14px;height:14px;border-radius:50%;box-shadow:inset 0 -2px 0 rgba(0,0,0,.15)}
+
+  @media (max-width:520px){
+    h1{font-size:25px}
+    .tag{display:none}
+    .tab{flex-direction:column;gap:5px;font-size:13px;padding:9px 4px}
+  }
+  @media (prefers-reduced-motion:reduce){
+    body,#hint{transition:none}
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div>
+    <h1>Destress</h1>
+    <p class="tag">Crunch, pop, and dig in.</p>
+  </div>
+  <button id="soundBtn" type="button" aria-pressed="true">Sound on</button>
+</header>
+
+<main id="stage">
+  <canvas id="cv" tabindex="0" role="img" aria-label="Interactive toy. Tap or drag with a mouse or finger."></canvas>
+  <p id="hint"></p>
+</main>
+
+<footer>
+  <div class="row">
+    <div class="row" id="swatches" role="group" aria-label="Color"></div>
+    <button id="reset" type="button">Reset</button>
+  </div>
+  <nav id="tabs" aria-label="Choose a toy"></nav>
+</footer>
+
+<script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const cv = $('#cv'), ctx = cv.getContext('2d'), stage = $('#stage'), hintEl = $('#hint');
+  const TAU = Math.PI * 2;
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const rand = (a, b) => a + Math.random() * (b - a);
+  let W = 0, H = 0, toy = null;
+
+  /* ---------- colour + drawing helpers ---------- */
+  const hex2 = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+  const mix = (a, b, t) => {
+    const A = hex2(a), B = hex2(b);
+    return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`;
+  };
+  const mixA = (a, b, t, al) => {
+    const A = hex2(a), B = hex2(b);
+    return `rgba(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')},${al})`;
+  };
+  function rrect(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y);
+    c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r);
+    c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  }
+  function sprite(w, h) {
+    const c = document.createElement('canvas');
+    c.width = Math.ceil(w * 2); c.height = Math.ceil(h * 2);
+    const g = c.getContext('2d'); g.scale(2, 2);
+    return { c, g };
+  }
+  // soft closed outline through jittered points, returned as a reusable Path2D
+  function wobblyPath(cx, cy, R, n, vr) {
+    const pts = [];
+    for (let i = 0; i < n; i++) {
+      const a = i / n * TAU + rand(-.12, .12), r = R * rand(1 - vr, 1 + vr * .5);
+      pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]);
+    }
+    const p = new Path2D(), m = (a, b) => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    let s = m(pts[n - 1], pts[0]); p.moveTo(s[0], s[1]);
+    for (let i = 0; i < n; i++) {
+      const a = pts[i], b = pts[(i + 1) % n], mm = m(a, b);
+      p.quadraticCurveTo(a[0], a[1], mm[0], mm[1]);
+    }
+    p.closePath();
+    return p;
+  }
+  // fine noise tile, used as a grain overlay
+  const NOISE = (() => {
+    const c = document.createElement('canvas'); c.width = c.height = 128;
+    const g = c.getContext('2d'), id = g.createImageData(128, 128);
+    for (let i = 0; i < id.data.length; i += 4) {
+      const v = Math.random() < .5 ? 0 : 255;
+      id.data[i] = id.data[i + 1] = id.data[i + 2] = v; id.data[i + 3] = Math.random() * 38;
+    }
+    g.putImageData(id, 0, 0);
+    return c;
+  })();
+  const GRAIN = ctx.createPattern(NOISE, 'repeat');
+
+  let lastBuzz = 0;
+  const buzz = ms => {
+    const n = performance.now();
+    if (navigator.vibrate && n - lastBuzz > 90) { navigator.vibrate(ms); lastBuzz = n; }
+  };
+
+  /* ---------- sound (all generated in the browser) ---------- */
+  const Snd = {
+    ctx: null, on: true, master: null, noise: null, loops: {},
+    init() {
+      if (this.ctx) return;
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      this.ctx = new AC();
+      this.master = this.ctx.createGain(); this.master.gain.value = .6;
+      this.master.connect(this.ctx.destination);
+      const b = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
+      const d = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+      this.noise = b;
+    },
+    resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
+    ok() { return this.on && this.ctx; },
+    burst(t, dur, freq, q, gain, type = 'bandpass') {
+      const c = this.ctx, s = c.createBufferSource();
+      s.buffer = this.noise; s.playbackRate.value = .7 + Math.random() * .7;
+      const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; f.Q.value = q;
+      const g = c.createGain();
+      g.gain.setValueAtTime(.0001, t);
+      g.gain.linearRampToValueAtTime(gain, t + .001);
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      s.connect(f); f.connect(g); g.connect(this.master);
+      s.start(t, Math.random() * .5, dur + .05);
+    },
+    tone(t, f0, f1, dur, gain, type = 'sine') {
+      const c = this.ctx, o = c.createOscillator(), g = c.createGain();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + dur);
+      g.gain.setValueAtTime(gain, t);
+      g.gain.exponentialRampToValueAtTime(.0001, t + dur);
+      o.connect(g); g.connect(this.master);
+      o.start(t); o.stop(t + dur + .02);
+    },
+    // crunchy butter: a sharp snap, a spray of crackles, and a soft body thud
+    crunch(p = 1) {
+      if (!this.ok()) return;
+      const t = this.ctx.currentTime, n = 3 + Math.floor(Math.random() * 4 + p * 2);
+      this.burst(t, .006, rand(3500, 6000), .8, .7 * p, 'highpass');
+      for (let k = 0; k < n; k++)
+        this.burst(t + rand(.002, .05), rand(.012, .04), rand(1200, 5200), rand(.8, 2.6), .5 * p * rand(.4, 1));
+      this.burst(t, .07, rand(250, 450), .8, .28 * p, 'lowpass');
+      this.tone(t, rand(150, 240), 70, .06, .12 * p, 'triangle');
+    },
+    // bubble wrap: a hard crack, a thin plastic snap, and a puff of air
+    pop() {
+      if (!this.ok()) return;
+      const t = this.ctx.currentTime;
+      this.burst(t, .012, rand(2600, 4200), .7, .95, 'highpass');
+      this.burst(t, .035, rand(1800, 3200), 1.2, .5);
+      this.tone(t, rand(1400, 2200), 500, .02, .22, 'triangle');
+      this.tone(t + .002, rand(180, 260), 90, .06, .16);
+    },
+    creak() {
+      if (!this.ok()) return;
+      this.burst(this.ctx.currentTime, .05, rand(3800, 5200), 2, .07);
+    },
+    // pop-it: a hollow silicone "thock"
+    thock(inward, pitch) {
+      if (!this.ok()) return;
+      const t = this.ctx.currentTime, f = (inward ? 190 : 260) * (1 + pitch * .6);
+      this.tone(t, inward ? f * 1.5 : f * .8, inward ? f : f * 1.5, .07, .4);
+      this.burst(t, .015, 1500, 1, .24);
+      this.tone(t, f * 2.4, f * 1.6, .03, .07, 'triangle');
+    },
+    thump(d = 1) {
+      if (!this.ok()) return;
+      const t = this.ctx.currentTime;
+      this.tone(t, 130, 65, .14, .3 * d);
+      this.burst(t, .09, 320, .7, .22 * d, 'lowpass');
+    },
+    smooth() {
+      if (!this.ok()) return;
+      this.burst(this.ctx.currentTime, .5, 600, .5, .14, 'lowpass');
+    },
+    crumble(p = 1) {
+      if (!this.ok()) return;
+      const t = this.ctx.currentTime;
+      for (let k = 0; k < 3; k++) this.burst(t + rand(0, .04), rand(.008, .02), rand(3000, 6500), 1.4, .22 * p);
+    },
+    loop(name, level, freq, q, mul) {
+      if (!this.ctx) return;
+      if (!this.on) level = 0;
+      let L = this.loops[name];
+      if (!L) {
+        if (level <= 0) return;
+        const c = this.ctx, s = c.createBufferSource();
+        s.buffer = this.noise; s.loop = true;
+        const f = c.createBiquadFilter(); f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+        const g = c.createGain(); g.gain.value = 0;
+        s.connect(f); f.connect(g); g.connect(this.master); s.start();
+        L = this.loops[name] = { f, g };
+      }
+      const t = this.ctx.currentTime;
+      L.g.gain.setTargetAtTime(level * mul, t, .03);
+      L.f.frequency.setTargetAtTime(freq, t, .03);
+    }
+  };
+
+  /* =====================================================
+     TOY 1: CRUNCHY BUTTER
+     A thick slab of creamy paste packed with crunchy beads.
+     Pressing crushes beads into crumbs and leaves a pressed trail.
+     ===================================================== */
+  function beadSprite(col, R, n, vr, S, glossy) {
+    const { c, g } = sprite(S, S), cx = S / 2, cy = S / 2 - 1;
+    const path = wobblyPath(cx, cy, R, n, vr);
+    g.save();
+    g.shadowColor = 'rgba(30,20,40,.5)'; g.shadowBlur = R * .45; g.shadowOffsetY = R * .24;
+    g.fillStyle = mix(col, '#2a2230', .3); g.fill(path);
+    g.restore();
+    const gr = g.createRadialGradient(cx - R * .35, cy - R * .4, R * .1, cx, cy, R * 1.15);
+    gr.addColorStop(0, mix(col, '#ffffff', .6));
+    gr.addColorStop(.5, col);
+    gr.addColorStop(1, mix(col, '#2a2230', .3));
+    g.fillStyle = gr; g.fill(path);
+    g.save(); g.clip(path);
+    for (let i = 0; i < 9; i++) {
+      const a = rand(0, TAU), r = Math.sqrt(Math.random()) * R * .9;
+      g.fillStyle = Math.random() < .5 ? 'rgba(255,255,255,.2)' : 'rgba(60,40,20,.13)';
+      g.beginPath(); g.arc(cx + Math.cos(a) * r, cy + Math.sin(a) * r, R * rand(.04, .1), 0, TAU); g.fill();
+    }
+    g.restore();
+    g.lineWidth = 1; g.strokeStyle = 'rgba(60,40,20,.3)'; g.stroke(path);
+    if (glossy) {
+      g.save(); g.translate(cx - R * .32, cy - R * .42); g.rotate(-.5);
+      g.beginPath(); g.ellipse(0, 0, R * .3, R * .15, 0, 0, TAU);
+      g.fillStyle = 'rgba(255,255,255,.55)'; g.fill(); g.restore();
+    }
+    return c;
+  }
+
+  const butter = {
+    label: 'Crunchy butter', bg: '#dbe6ee', resetLabel: 'Smooth over',
+    hint: 'Press and drag to crunch the butter.',
+    colors: [
+      { n: 'Butter', h: '#ffd45a' }, { n: 'Strawberry', h: '#ff9fbe' }, { n: 'Mint', h: '#8fe3c0' },
+      { n: 'Lilac', h: '#bfa6ff' }, { n: 'Peach', h: '#ffb48a' }
+    ],
+    ci: 0, isDown: false, last: null, ptr: null, lastSnd: 0,
+    U: 14, SZ: 42, FS: 16,
+    build() {
+      const bw = Math.min(W - 36, 680), bh = Math.min(H * .6, 430);
+      Object.assign(this, { bw, bh, bx: (W - bw) / 2, by: (H - bh) / 2 - 12 });
+      const s = W < 520 ? 19 : 23; this.pr = W < 520 ? 26 : 30;
+      const ch = []; let row = 0;
+      for (let y = this.by + s * .5; y < this.by + bh + s * .3; y += s * .78, row++) {
+        for (let x = this.bx + s * .5 + (row % 2 ? s * .45 : 0); x < this.bx + bw + s * .3; x += s * .9) {
+          const r = s * rand(.5, .72);
+          ch.push({
+            x: x + rand(-s * .15, s * .15), y: y + rand(-s * .15, s * .15), r,
+            c: 0, tc: 0, delay: 0, sp: Math.floor(rand(0, 8)),
+            fr: Array.from({ length: 4 }, () => ({
+              dx: rand(-.65, .65) * r, dy: rand(-.65, .65) * r, sc: rand(.7, 1.15), sp: Math.floor(rand(0, 6))
+            }))
+          });
+        }
+      }
+      this.ch = ch; this.parts = []; this.isDown = false; this.last = null; this.ptr = null;
+      this.pl = document.createElement('canvas');
+      this.pl.width = Math.ceil(bw); this.pl.height = Math.ceil(bh);
+      this.pg = this.pl.getContext('2d'); this.plA = 1; this.fade = false;
+      this.recolor();
+    },
+    recolor() {
+      const col = this.colors[this.ci].h;
+      this.spr = {
+        chunks: Array.from({ length: 8 }, () => beadSprite(col, this.U, 9, .1, this.SZ, true)),
+        frags: Array.from({ length: 6 }, () => beadSprite(col, 4.5, 6, .3, this.FS, false))
+      };
+    },
+    reset() {
+      for (const k of this.ch) { k.tc = 0; k.delay = Math.floor(rand(0, 50)); }
+      this.fade = true; Snd.smooth();
+    },
+    crush(x, y) {
+      let n = 0; const col = this.colors[this.ci].h;
+      for (const k of this.ch) {
+        if (k.tc >= 1) continue;
+        if (Math.hypot(k.x - x, k.y - y) < this.pr + k.r * .3) {
+          k.tc = 1; n++;
+          const gx = k.x - this.bx, gy = k.y - this.by;
+          const gr = this.pg.createRadialGradient(gx, gy, 0, gx, gy, k.r * 1.4);
+          gr.addColorStop(0, 'rgba(30,15,5,.3)'); gr.addColorStop(1, 'rgba(30,15,5,0)');
+          this.pg.fillStyle = gr; this.pg.fillRect(gx - k.r * 1.5, gy - k.r * 1.5, k.r * 3, k.r * 3);
+          for (let i = 0; i < 3 && this.parts.length < 500; i++)
+            this.parts.push({
+              x: k.x, y: k.y, vx: rand(-2.6, 2.6), vy: rand(-4.2, -1),
+              life: Math.floor(rand(26, 46)), r: rand(1.6, 4), l: rand(0, .5), col
+            });
+        }
+      }
+      if (n) {
+        const now = performance.now();
+        if (now - this.lastSnd > 28) { Snd.crunch(clamp(.45 + n * .12, .45, 1.25)); this.lastSnd = now; buzz(6); }
+      }
+    },
+    down(x, y) { this.isDown = true; this.last = { x, y }; this.ptr = { x, y }; this.crush(x, y); },
+    move(x, y, down) {
+      this.ptr = { x, y };
+      if (!down || !this.isDown || !this.last) return;
+      const dx = x - this.last.x, dy = y - this.last.y, d = Math.hypot(dx, dy), n = Math.max(1, Math.ceil(d / 12));
+      for (let i = 1; i <= n; i++) this.crush(this.last.x + dx * i / n, this.last.y + dy * i / n);
+      this.last = { x, y };
+    },
+    up() { this.isDown = false; this.last = null; },
+    step() {
+      for (const k of this.ch) {
+        if (k.c < k.tc) k.c = Math.min(k.tc, k.c + .4);
+        else if (k.c > k.tc) { if (k.delay > 0) k.delay--; else k.c = Math.max(k.tc, k.c - .04); }
+      }
+      for (const p of this.parts) { p.x += p.vx; p.y += p.vy; p.vy += .35; p.vx *= .98; p.life--; }
+      this.parts = this.parts.filter(p => p.life > 0);
+      if (this.fade) {
+        this.plA -= .02;
+        if (this.plA <= 0) { this.pg.clearRect(0, 0, this.pl.width, this.pl.height); this.plA = 1; this.fade = false; }
+      }
+    },
+    draw(c) {
+      const col = this.colors[this.ci].h, { bx, by, bw, bh, U, SZ, FS, spr } = this;
+      // slab thickness + soft shadow on the table
+      c.save();
+      c.shadowColor = 'rgba(35,45,80,.28)'; c.shadowBlur = 28; c.shadowOffsetY = 14;
+      rrect(c, bx, by + 12, bw, bh, 28); c.fillStyle = mix(col, '#2a2230', .6); c.fill();
+      c.restore();
+
+      c.save(); rrect(c, bx, by, bw, bh, 28); c.clip();
+      const bg = c.createLinearGradient(bx, by, bx + bw, by + bh);
+      bg.addColorStop(0, mix(col, '#2a2230', .3)); bg.addColorStop(1, mix(col, '#2a2230', .5));
+      c.fillStyle = bg; c.fillRect(bx, by, bw, bh);
+      c.globalAlpha = this.plA; c.drawImage(this.pl, bx, by, bw, bh); c.globalAlpha = 1;
+
+      // crushed crumbs lie under the intact beads
+      for (const k of this.ch) {
+        if (k.c <= 0) continue;
+        c.globalAlpha = Math.min(1, k.c * 1.6);
+        for (const f of k.fr) {
+          const sc = (k.r / U) * f.sc * (.6 + .4 * k.c), sp = 1 + .5 * k.c;
+          c.drawImage(spr.frags[f.sp], k.x + f.dx * sp - FS * sc / 2, k.y + f.dy * sp + 2 - FS * sc / 2, FS * sc, FS * sc);
+        }
+      }
+      c.globalAlpha = 1;
+      for (const k of this.ch) {
+        if (k.c >= 1) continue;
+        const sc = k.r / U, s = SZ * sc;
+        if (k.c <= 0) c.drawImage(spr.chunks[k.sp], k.x - s / 2, k.y - s / 2, s, s);
+        else {
+          c.save(); c.globalAlpha = 1 - k.c;
+          c.translate(k.x, k.y + k.c * 3); c.scale(1 + .3 * k.c, 1 - .6 * k.c);
+          c.drawImage(spr.chunks[k.sp], -s / 2, -s / 2, s, s);
+          c.restore();
+        }
+      }
+      const gl = c.createLinearGradient(bx, by, bx + bw, by + bh);
+      gl.addColorStop(0, 'rgba(255,255,255,.14)'); gl.addColorStop(.5, 'rgba(255,255,255,0)'); gl.addColorStop(1, 'rgba(0,0,0,.14)');
+      c.fillStyle = gl; c.fillRect(bx, by, bw, bh);
+      c.globalAlpha = .5; c.fillStyle = GRAIN; c.fillRect(bx, by, bw, bh); c.globalAlpha = 1;
+      c.restore();
+
+      rrect(c, bx, by, bw, bh, 28);
+      c.lineWidth = 2.5; c.strokeStyle = mixA(col, '#ffffff', .5, .7); c.stroke();
+
+      for (const p of this.parts) {
+        c.globalAlpha = clamp(p.life / 20, 0, 1);
+        c.fillStyle = mix(p.col, '#ffffff', p.l);
+        c.fillRect(p.x, p.y, p.r, p.r);
+      }
+      c.globalAlpha = 1;
+      if (this.isDown && this.ptr) {
+        c.beginPath(); c.arc(this.ptr.x, this.ptr.y, this.pr, 0, TAU);
+        c.fillStyle = 'rgba(255,255,255,.1)'; c.fill();
+        c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,.4)'; c.stroke();
+      }
+    }
+  };
+
+  /* =====================================================
+     TOY 2: BUBBLE WRAP
+     A clear film sheet with a hex net and glossy air domes.
+     Bubbles squash under a press, then pop and collapse flat.
+     ===================================================== */
+  function domeSprite(col, rb) {
+    const D = Math.ceil(rb * 2 + 16), { c, g } = sprite(D, D), cx = D / 2, cy = D / 2;
+    g.save();
+    g.shadowColor = 'rgba(40,30,70,.5)'; g.shadowBlur = rb * .4; g.shadowOffsetX = rb * .12; g.shadowOffsetY = rb * .24;
+    g.fillStyle = mixA(col, '#ffffff', .7, .4);
+    g.beginPath(); g.arc(cx, cy, rb, 0, TAU); g.fill();
+    g.restore();
+    const body = g.createRadialGradient(cx - rb * .15, cy - rb * .2, rb * .1, cx, cy, rb);
+    body.addColorStop(0, mixA(col, '#ffffff', .8, .2));
+    body.addColorStop(.7, mixA(col, '#ffffff', .55, .18));
+    body.addColorStop(.92, mixA(col, '#203050', .2, .35));
+    body.addColorStop(1, mixA(col, '#203050', .35, .55));
+    g.fillStyle = body; g.beginPath(); g.arc(cx, cy, rb, 0, TAU); g.fill();
+    g.save();
+    g.lineCap = 'round'; g.lineWidth = rb * .1; g.strokeStyle = 'rgba(255,255,255,.5)';
+    g.shadowColor = 'rgba(255,255,255,.8)'; g.shadowBlur = 3;
+    g.beginPath(); g.arc(cx, cy, rb * .8, .15 * Math.PI, .78 * Math.PI); g.stroke();
+    g.restore();
+    g.lineWidth = 1.2; g.strokeStyle = 'rgba(255,255,255,.6)';
+    g.beginPath(); g.arc(cx, cy, rb - .6, 0, TAU); g.stroke();
+    g.save(); g.translate(cx - rb * .36, cy - rb * .4); g.rotate(-.7);
+    g.beginPath(); g.ellipse(0, 0, rb * .3, rb * .15, 0, 0, TAU);
+    g.fillStyle = 'rgba(255,255,255,.9)'; g.shadowColor = '#fff'; g.shadowBlur = 3; g.fill();
+    g.restore();
+    g.fillStyle = 'rgba(255,255,255,.75)';
+    g.beginPath(); g.arc(cx + rb * .42, cy + rb * .4, rb * .06, 0, TAU); g.fill();
+    return { c, D };
+  }
+  function poppedSprite(col, rb) {
+    const D = Math.ceil(rb * 2 + 16), { c, g } = sprite(D, D), cx = D / 2, cy = D / 2;
+    g.fillStyle = mixA(col, '#ffffff', .6, .3);
+    g.beginPath(); g.arc(cx, cy, rb * .95, 0, TAU); g.fill();
+    g.lineWidth = 1.2; g.strokeStyle = mixA(col, '#203050', .3, .4); g.stroke();
+    for (let i = 0; i < 8; i++) {
+      const a = rand(0, TAU), r0 = rb * rand(.05, .35), r1 = rb * rand(.55, .9), bend = rand(-.4, .4);
+      const x0 = cx + Math.cos(a) * r0, y0 = cy + Math.sin(a) * r0;
+      const x1 = cx + Math.cos(a + bend) * r1, y1 = cy + Math.sin(a + bend) * r1;
+      const mx = (x0 + x1) / 2 + rand(-3, 3), my = (y0 + y1) / 2 + rand(-3, 3);
+      g.lineWidth = 1; g.strokeStyle = 'rgba(40,40,80,.22)';
+      g.beginPath(); g.moveTo(x0 + 1, y0 + 1); g.quadraticCurveTo(mx + 1, my + 1, x1 + 1, y1 + 1); g.stroke();
+      g.strokeStyle = 'rgba(255,255,255,.65)';
+      g.beginPath(); g.moveTo(x0, y0); g.quadraticCurveTo(mx, my, x1, y1); g.stroke();
+    }
+    return { c, D };
+  }
+
+  const bubbles = {
+    label: 'Bubble wrap', bg: '#f2e2e8', resetLabel: 'Refill',
+    hint: 'Press a bubble to pop it. Drag to pop a whole row.',
+    colors: [
+      { n: 'Sky', h: '#7cc8ff' }, { n: 'Rose', h: '#ff9fc4' }, { n: 'Mint', h: '#82e6bd' },
+      { n: 'Lilac', h: '#b9a0ff' }, { n: 'Clear', h: '#cfe0f0' }
+    ],
+    ci: 0, isDown: false, last: null, lastSnd: 0,
+    build() {
+      const rb = clamp(Math.min(W, H) * .066, 19, 31), p = 2 * rb + 4, rh = p * .866;
+      const maxW = Math.min(W - 24, 780), maxH = H - 24;
+      const cols = Math.max(3, Math.floor((maxW - 36 - 2 * rb - p / 2) / p) + 1);
+      const rows = Math.max(3, Math.floor((maxH - 36 - 2 * rb) / rh) + 1);
+      Object.assign(this, { rb, p, rh, cols, rows });
+      this.sw = 36 + 2 * rb + (cols - 1) * p + p / 2; this.sh = 36 + 2 * rb + (rows - 1) * rh;
+      this.sx = (W - this.sw) / 2; this.sy = (H - this.sh) / 2;
+      this.bs = [];
+      for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++)
+        this.bs.push({
+          x: this.sx + 18 + rb + q * p + (r % 2 ? p / 2 : 0), y: this.sy + 18 + rb + r * rh,
+          popped: false, pressing: false, pr: 0, cl: 0, t: 0, s: 1, d: 0, v: Math.floor(rand(0, 4))
+        });
+      this.isDown = false; this.last = null;
+      this.recolor();
+    },
+    recolor() {
+      const col = this.colors[this.ci].h, rb = this.rb;
+      this.dome = domeSprite(col, rb);
+      this.flat = Array.from({ length: 4 }, () => poppedSprite(col, rb));
+      // pre-rendered sheet: film, hex net, and a diagonal sheen
+      const { c, g } = sprite(this.sw, this.sh);
+      rrect(g, 0, 0, this.sw, this.sh, 20);
+      g.fillStyle = mixA(col, '#ffffff', .85, .62); g.fill();
+      const sheen = g.createLinearGradient(0, 0, this.sw, this.sh);
+      sheen.addColorStop(0, 'rgba(255,255,255,.4)'); sheen.addColorStop(.35, 'rgba(255,255,255,0)');
+      sheen.addColorStop(.7, 'rgba(255,255,255,.18)'); sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      g.fillStyle = sheen; g.fill();
+      const hr = this.p / Math.sqrt(3);
+      for (const b of this.bs) {
+        const x = b.x - this.sx, y = b.y - this.sy;
+        g.beginPath();
+        for (let i = 0; i < 6; i++) {
+          const a = Math.PI / 6 + i * Math.PI / 3, px = x + Math.cos(a) * hr, py = y + Math.sin(a) * hr;
+          if (i === 0) g.moveTo(px, py); else g.lineTo(px, py);
+        }
+        g.closePath();
+        g.lineWidth = 1; g.strokeStyle = 'rgba(40,60,100,.14)'; g.save(); g.translate(.7, .7); g.stroke(); g.restore();
+        g.strokeStyle = 'rgba(255,255,255,.75)'; g.stroke();
+      }
+      rrect(g, 1, 1, this.sw - 2, this.sh - 2, 20);
+      g.lineWidth = 2; g.strokeStyle = mixA(col, '#ffffff', .4, .8); g.stroke();
+      this.sheet = c;
+    },
+    reset() {
+      for (const b of this.bs) { b.popped = false; b.pressing = false; b.pr = 0; b.cl = 0; b.s = 0; b.d = Math.floor(rand(0, 40)); b.t = 0; }
+      Snd.smooth();
+    },
+    pop(b) {
+      b.popped = true; b.pressing = false; b.t = 1; b.cl = 0; b.pr = 0;
+      const now = performance.now();
+      if (now - this.lastSnd > 16) { Snd.pop(); this.lastSnd = now; buzz(10); }
+    },
+    touch(x, y, instant) {
+      for (const b of this.bs) {
+        if (b.popped || b.s < 1) continue;
+        if (Math.hypot(b.x - x, b.y - y) < this.rb + 2) {
+          if (instant) this.pop(b);
+          else if (!b.pressing) { b.pressing = true; Snd.creak(); }
+        }
+      }
+    },
+    down(x, y) { this.isDown = true; this.last = { x, y }; this.touch(x, y, false); },
+    move(x, y, down) {
+      if (!down || !this.isDown || !this.last) return;
+      const dx = x - this.last.x, dy = y - this.last.y, d = Math.hypot(dx, dy), n = Math.max(1, Math.ceil(d / 10));
+      for (let i = 1; i <= n; i++) this.touch(this.last.x + dx * i / n, this.last.y + dy * i / n, true);
+      this.last = { x, y };
+    },
+    up() { this.isDown = false; this.last = null; for (const b of this.bs) b.pressing = false; },
+    step() {
+      for (const b of this.bs) {
+        if (b.popped) { if (b.cl < 1) b.cl = Math.min(1, b.cl + .25); if (b.t > 0) b.t = Math.max(0, b.t - .06); continue; }
+        if (b.s < 1) { if (b.d > 0) b.d--; else b.s = Math.min(1, b.s + .08); continue; }
+        if (b.pressing) { b.pr = Math.min(1, b.pr + .3); if (b.pr >= 1) this.pop(b); }
+        else b.pr = Math.max(0, b.pr - .25);
+      }
+    },
+    draw(c) {
+      const { sx, sy, sw, sh, rb } = this, D = this.dome.D;
+      c.save();
+      c.shadowColor = 'rgba(60,40,70,.22)'; c.shadowBlur = 26; c.shadowOffsetY = 10;
+      rrect(c, sx, sy, sw, sh, 20); c.fillStyle = 'rgba(255,255,255,.5)'; c.fill();
+      c.restore();
+      c.drawImage(this.sheet, sx, sy, sw, sh);
+      for (const b of this.bs) {
+        if (b.s < 1) {
+          if (b.s <= 0) continue;
+          const d = D * b.s; c.drawImage(this.dome.c, b.x - d / 2, b.y - d / 2, d, d); continue;
+        }
+        if (b.popped) {
+          const fl = this.flat[b.v];
+          c.globalAlpha = b.cl; c.drawImage(fl.c, b.x - fl.D / 2, b.y - fl.D / 2, fl.D, fl.D);
+          if (b.cl < 1) {
+            const s = 1 - .18 * b.cl; c.globalAlpha = 1 - b.cl;
+            c.drawImage(this.dome.c, b.x - D * s / 2, b.y - D * s / 2, D * s, D * s);
+          }
+          c.globalAlpha = 1;
+          if (b.t > 0) {
+            c.strokeStyle = `rgba(255,255,255,${b.t * .9})`; c.lineWidth = 2;
+            c.beginPath(); c.arc(b.x, b.y, rb * (1 + (1 - b.t) * .9), 0, TAU); c.stroke();
+          }
+        } else {
+          const sxs = 1 + .06 * b.pr, sys = 1 - .13 * b.pr;
+          c.drawImage(this.dome.c, b.x - D * sxs / 2, b.y - D * sys / 2 + b.pr * 1.5, D * sxs, D * sys);
+        }
+      }
+    }
+  };
+
+  /* =====================================================
+     TOY 3: POP-IT
+     A silicone fidget. Push a bump in, press again to pop it back out.
+     ===================================================== */
+  function bumpSprite(c0, rb, concave) {
+    const D = Math.ceil(rb * 2 + 16), { c, g } = sprite(D, D), cx = D / 2, cy = D / 2;
+    if (!concave) {
+      g.save();
+      g.shadowColor = 'rgba(20,10,40,.5)'; g.shadowBlur = rb * .4; g.shadowOffsetX = rb * .1; g.shadowOffsetY = rb * .22;
+      g.fillStyle = mix(c0, '#000000', .3); g.beginPath(); g.arc(cx, cy, rb, 0, TAU); g.fill();
+      g.restore();
+      const gr = g.createRadialGradient(cx - rb * .32, cy - rb * .4, rb * .08, cx, cy, rb * 1.05);
+      gr.addColorStop(0, mix(c0, '#ffffff', .62)); gr.addColorStop(.45, c0); gr.addColorStop(1, mix(c0, '#000000', .3));
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, rb, 0, TAU); g.fill();
+      g.lineWidth = 1.2; g.strokeStyle = mixA(c0, '#000000', .4, .45); g.stroke();
+      g.save(); g.translate(cx - rb * .33, cy - rb * .4); g.rotate(-.6);
+      g.beginPath(); g.ellipse(0, 0, rb * .3, rb * .16, 0, 0, TAU); g.fillStyle = 'rgba(255,255,255,.65)'; g.fill();
+      g.restore();
+      g.fillStyle = 'rgba(255,255,255,.55)'; g.beginPath(); g.arc(cx + rb * .35, cy + rb * .42, rb * .07, 0, TAU); g.fill();
+    } else {
+      const r = rb * .97;
+      g.fillStyle = mix(c0, '#000000', .12); g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+      const gr = g.createRadialGradient(cx + rb * .28, cy + rb * .32, rb * .05, cx, cy, r);
+      gr.addColorStop(0, mix(c0, '#ffffff', .25)); gr.addColorStop(.55, mix(c0, '#000000', .12)); gr.addColorStop(1, mix(c0, '#000000', .5));
+      g.fillStyle = gr; g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.fill();
+      g.lineWidth = 2; g.strokeStyle = mixA(c0, '#000000', .45, .55); g.beginPath(); g.arc(cx, cy, r, 0, TAU); g.stroke();
+      g.lineCap = 'round'; g.strokeStyle = 'rgba(255,255,255,.55)';
+      g.beginPath(); g.arc(cx, cy, r + 1.2, .1 * Math.PI, .65 * Math.PI); g.stroke();
+    }
+    return { c, D };
+  }
+
+  const popit = {
+    label: 'Pop-it', bg: '#e8e3f6', resetLabel: 'Flip over',
+    hint: 'Push the bumps in. Press again to pop them back out.',
+    colors: [
+      { n: 'Rainbow', h: '#ff6b6b', pal: ['#ff6b6b', '#ff9f43', '#ffd93d', '#6bcb77', '#4d96ff', '#9b6bff'] },
+      { n: 'Pastel', h: '#ffb3c7', pal: ['#ffb3c7', '#ffd1a1', '#fff0a1', '#b9f0c1', '#a9d8ff', '#d3b8ff'] },
+      { n: 'Ocean', h: '#3a86ff', pal: ['#2ec4b6', '#3a86ff', '#4cc9f0', '#4361ee', '#06d6a0', '#118ab2'] },
+      { n: 'Sunset', h: '#ff924c', pal: ['#ff595e', '#ff924c', '#ffca3a', '#c77dff', '#ff70a6', '#ff9770'] },
+      { n: 'Berry', h: '#e0509a', pal: ['#e0509a', '#c43c8a', '#f06fb0', '#a0307a'] }
+    ],
+    ci: 0, isDown: false, mode: true, vis: null, fl: null,
+    build() {
+      const rb = clamp(Math.min(W, H) * .058, 17, 28), gap = 9, p = 2 * rb + gap;
+      const cols = clamp(Math.floor((Math.min(W - 28, 620) - 40 + gap) / p), 3, 7);
+      const rows = clamp(Math.floor((H - 28 - 40 + gap) / p), 3, 9);
+      Object.assign(this, { rb, p, cols, rows });
+      this.sw = cols * p - gap + 40; this.sh = rows * p - gap + 40;
+      this.sx = (W - this.sw) / 2; this.sy = (H - this.sh) / 2;
+      this.bs = [];
+      for (let r = 0; r < rows; r++) for (let q = 0; q < cols; q++)
+        this.bs.push({ x: this.sx + 20 + rb + q * p, y: this.sy + 20 + rb + r * p, r, q, in: false, a: 0, v: 0 });
+      this.isDown = false; this.vis = null; this.fl = null;
+      this.recolor();
+    },
+    recolor() {
+      const pal = this.colors[this.ci].pal;
+      this.spr = { up: pal.map(c => bumpSprite(c, this.rb, false)), dn: pal.map(c => bumpSprite(c, this.rb, true)) };
+    },
+    reset() { if (!this.fl) this.fl = { t: 0, done: false }; },
+    set(b, inward) {
+      if (b.in === inward) return;
+      b.in = inward;
+      Snd.thock(inward, b.q / Math.max(1, this.cols - 1)); buzz(8);
+    },
+    hit(x, y) {
+      for (const b of this.bs) if (Math.hypot(b.x - x, b.y - y) < this.rb + 3) return b;
+      return null;
+    },
+    down(x, y) {
+      if (this.fl) return;
+      this.isDown = true; this.vis = new Set();
+      const b = this.hit(x, y);
+      if (b) { this.mode = !b.in; this.vis.add(b); this.set(b, this.mode); }
+    },
+    move(x, y, down) {
+      if (!down || !this.isDown) return;
+      const b = this.hit(x, y);
+      if (b && !this.vis.has(b)) { this.vis.add(b); this.set(b, this.mode); }
+    },
+    up() { this.isDown = false; this.vis = null; },
+    step() {
+      for (const b of this.bs) {
+        b.v += ((b.in ? 1 : 0) - b.a) * .4; b.v *= .5; b.a += b.v;
+      }
+      if (this.fl) {
+        this.fl.t += 1 / 26;
+        if (this.fl.t >= .5 && !this.fl.done) {
+          this.fl.done = true;
+          for (const b of this.bs) { b.in = !b.in; b.a = b.in ? 1 : 0; b.v = 0; }
+          Snd.smooth();
+        }
+        if (this.fl.t >= 1) this.fl = null;
+      }
+    },
+    draw(c) {
+      const pal = this.colors[this.ci].pal, { sx, sy, sw, sh, rb, p } = this, D = this.spr.up[0].D;
+      const sxs = this.fl ? Math.max(.02, Math.abs(Math.cos(Math.PI * this.fl.t))) : 1;
+      c.save();
+      c.translate(sx + sw / 2, sy + sh / 2); c.scale(sxs, 1); c.translate(-(sx + sw / 2), -(sy + sh / 2));
+      c.save();
+      c.shadowColor = 'rgba(40,30,80,.3)'; c.shadowBlur = 28; c.shadowOffsetY = 14;
+      rrect(c, sx, sy, sw, sh, 30); c.fillStyle = pal[0]; c.fill();
+      c.restore();
+      c.save(); rrect(c, sx, sy, sw, sh, 30); c.clip();
+      for (let r = 0; r < this.rows; r++) {
+        const yc = sy + 20 + rb + r * p, y0 = r === 0 ? sy : yc - p / 2, y1 = r === this.rows - 1 ? sy + sh : yc + p / 2;
+        c.fillStyle = mix(pal[r % pal.length], '#000000', .05); c.fillRect(sx, y0, sw, y1 - y0 + 1);
+        if (r > 0) { c.fillStyle = 'rgba(0,0,0,.1)'; c.fillRect(sx, y0, sw, 1.5); }
+      }
+      const gl = c.createLinearGradient(sx, sy, sx + sw, sy + sh);
+      gl.addColorStop(0, 'rgba(255,255,255,.22)'); gl.addColorStop(.5, 'rgba(255,255,255,0)'); gl.addColorStop(1, 'rgba(0,0,0,.14)');
+      c.fillStyle = gl; c.fillRect(sx, sy, sw, sh);
+      c.restore();
+      rrect(c, sx + 1.5, sy + 1.5, sw - 3, sh - 3, 29);
+      c.lineWidth = 3; c.strokeStyle = 'rgba(255,255,255,.4)'; c.stroke();
+
+      for (const b of this.bs) {
+        const i = b.r % pal.length, a = clamp(b.a, 0, 1), s = 1 + .07 * Math.sin(Math.PI * a) + Math.max(0, -b.a) * .1;
+        const d = D * s, up = this.spr.up[i], dn = this.spr.dn[i];
+        if (a < 1) { c.globalAlpha = 1 - a; c.drawImage(up.c, b.x - d / 2, b.y - d / 2, d, d); }
+        if (a > 0) { c.globalAlpha = a; c.drawImage(dn.c, b.x - d / 2, b.y - d / 2, d, d); }
+        c.globalAlpha = 1;
+      }
+      c.restore();
+    }
+  };
+
+  /* =====================================================
+     TOY 4: KINETIC SAND
+     A height-mapped tray of sand. Press to dent, drag to plow a
+     furrow with berms, and watch steep edges crumble and settle.
+     ===================================================== */
+  const sand = {
+    label: 'Kinetic sand', bg: '#dde8e4', resetLabel: 'Smooth out',
+    hint: 'Press and drag to dig into the sand.',
+    colors: [
+      { n: 'Beach', h: '#e6c48e' }, { n: 'Ocean', h: '#69b4f0' }, { n: 'Rose', h: '#ff9dc6' },
+      { n: 'Mint', h: '#7be0b7' }, { n: 'Violet', h: '#b49cff' }
+    ],
+    ci: 0, isDown: false, px: 0, py: 0, sp: 0, act: 0, smooth: false, MAXD: 14,
+    build() {
+      let bw = Math.min(W - 44, 680), bh = Math.min(H * .64, 430);
+      const cell = Math.max(2, Math.ceil(Math.sqrt(bw * bh / 60000)));
+      const gw = Math.floor(bw / cell), gh = Math.floor(bh / cell);
+      bw = gw * cell; bh = gh * cell;
+      Object.assign(this, { bw, bh, bx: (W - bw) / 2, by: (H - bh) / 2 - 8, cell, gw, gh });
+      this.pr = W < 520 ? 22 : 26; this.T = 1.5 * cell / 3;
+      this.h = new Float32Array(gw * gh);
+      this.gn = new Float32Array(gw * gh);
+      for (let i = 0; i < this.gn.length; i++) this.gn[i] = Math.random() * 2 - 1;
+      this.off = document.createElement('canvas'); this.off.width = gw; this.off.height = gh;
+      this.octx = this.off.getContext('2d');
+      this.img = this.octx.createImageData(gw, gh);
+      this.parts = []; this.isDown = false; this.smooth = false; this.sp = 0; this.act = 0;
+      this.bb = { x0: 1, y0: 1, x1: gw - 2, y1: gh - 2 };
+      this.recolor();
+    },
+    recolor() { this.base = hex2(this.colors[this.ci].h); this.render(); },
+    reset() { this.smooth = true; this.act = 30; this.bb = { x0: 1, y0: 1, x1: this.gw - 2, y1: this.gh - 2 }; Snd.smooth(); },
+    grow(cx, cy, r) {
+      const b = this.bb, gw = this.gw, gh = this.gh;
+      b.x0 = Math.max(1, Math.min(b.x0, Math.floor(cx - r))); b.x1 = Math.min(gw - 2, Math.max(b.x1, Math.ceil(cx + r)));
+      b.y0 = Math.max(1, Math.min(b.y0, Math.floor(cy - r))); b.y1 = Math.min(gh - 2, Math.max(b.y1, Math.ceil(cy + r)));
+    },
+    dig(x, y, dx, dy, str) {
+      const rr = this.pr / this.cell, cx = (x - this.bx) / this.cell, cy = (y - this.by) / this.cell;
+      const { gw, gh, h, MAXD } = this, R2 = rr * 1.9;
+      const x0 = Math.max(1, Math.floor(cx - R2)), x1 = Math.min(gw - 2, Math.ceil(cx + R2));
+      const y0 = Math.max(1, Math.floor(cy - R2)), y1 = Math.min(gh - 2, Math.ceil(cy + R2));
+      const sp = Math.hypot(dx, dy), ux = sp > .01 ? dx / sp : 0, uy = sp > .01 ? dy / sp : 0;
+      let removed = 0, ringW = 0;
+      const ring = (ddx, ddy, d) => {
+        const r = (d - 1) / .9, fwd = sp > .01 ? (ux * ddx + uy * ddy) / (d * rr) : 0;
+        return Math.sin(Math.PI * r) * (1 + 1.2 * Math.max(0, fwd));
+      };
+      for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+        const ddx = i - cx, ddy = j - cy, d = Math.hypot(ddx, ddy) / rr;
+        if (d < 1) {
+          const w = 1 - d * d, k = Math.min(str * w * w, h[j * gw + i] + MAXD);
+          if (k > 0) { h[j * gw + i] -= k; removed += k; }
+        } else if (d < 1.9) ringW += ring(ddx, ddy, d);
+      }
+      if (removed > 0 && ringW > 0) {
+        for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+          const ddx = i - cx, ddy = j - cy, d = Math.hypot(ddx, ddy) / rr;
+          if (d >= 1 && d < 1.9) h[j * gw + i] += removed * .92 * ring(ddx, ddy, d) / ringW;
+        }
+      }
+      this.grow(cx, cy, R2 + 2); this.act = 24;
+      if (sp > 4 && this.parts.length < 160) {
+        const col = this.colors[this.ci].h;
+        for (let i = 0; i < 2; i++)
+          this.parts.push({ x: x + rand(-8, 8), y: y + rand(-8, 8), vx: ux * rand(1, 3) + rand(-1.5, 1.5), vy: -rand(1.5, 3.5), life: Math.floor(rand(20, 36)), col });
+      }
+    },
+    down(x, y) {
+      this.isDown = true; this.px = x; this.py = y; this.sp = 0;
+      this.dig(x, y, 0, 0, 1.6); Snd.thump(.5); Snd.crumble(.8); buzz(10);
+      for (let i = 0; i < 6; i++)
+        this.parts.push({ x, y, vx: rand(-2.5, 2.5), vy: -rand(1, 3.5), life: Math.floor(rand(20, 34)), col: this.colors[this.ci].h });
+    },
+    move(x, y, down) {
+      if (!down || !this.isDown) return;
+      const dx = x - this.px, dy = y - this.py, d = Math.hypot(dx, dy);
+      if (d < .5) return;
+      const n = Math.max(1, Math.ceil(d / (this.pr * .35)));
+      for (let i = 1; i <= n; i++) this.dig(this.px + dx * i / n, this.py + dy * i / n, dx, dy, 2.2);
+      this.sp = Math.max(this.sp, d);
+      if (performance.now() - (this.lastC || 0) > 45) { Snd.crumble(clamp(d / 18, .3, 1)); this.lastC = performance.now(); }
+      this.px = x; this.py = y;
+    },
+    up() { this.isDown = false; },
+    erode() {
+      const { gw, h, T } = this, b = this.bb;
+      const x0 = Math.max(1, b.x0 - 2), x1 = Math.min(gw - 2, b.x1 + 2), y0 = Math.max(1, b.y0 - 2), y1 = Math.min(this.gh - 2, b.y1 + 2);
+      for (let j = y0; j <= y1; j++) for (let i = x0; i <= x1; i++) {
+        const k = j * gw + i;
+        let m = k + 1, d = h[k] - h[m];
+        if (d > T) { const mv = (d - T) * .3; h[k] -= mv; h[m] += mv; } else if (d < -T) { const mv = (-d - T) * .3; h[k] += mv; h[m] -= mv; }
+        m = k + gw; d = h[k] - h[m];
+        if (d > T) { const mv = (d - T) * .3; h[k] -= mv; h[m] += mv; } else if (d < -T) { const mv = (-d - T) * .3; h[k] += mv; h[m] -= mv; }
+      }
+    },
+    render() {
+      const { gw, gh, h, gn, cell } = this, d = this.img.data, [r0, g0, b0] = this.base;
+      for (let j = 0; j < gh; j++) for (let i = 0; i < gw; i++) {
+        const k = j * gw + i; let sh = 1;
+        if (i > 0 && j > 0 && i < gw - 1 && j < gh - 1) {
+          const dx = (h[k + 1] - h[k - 1]) / (2 * cell), dy = (h[k + gw] - h[k - gw]) / (2 * cell);
+          const nl = Math.hypot(dx, dy, 1);
+          const l = (-dx * -.5 + -dy * -.6 + .62) / nl;
+          sh = clamp(l / .62, .35, 1.6);
+          const occ = (h[k - 1] + h[k + 1] + h[k - gw] + h[k + gw]) / 4 - h[k];
+          sh *= 1 - clamp(occ * .12, 0, .3);
+        }
+        sh *= 1 + gn[k] * .08;
+        const o = k * 4;
+        d[o] = Math.min(255, r0 * sh); d[o + 1] = Math.min(255, g0 * sh); d[o + 2] = Math.min(255, b0 * sh); d[o + 3] = 255;
+      }
+      this.octx.putImageData(this.img, 0, 0);
+    },
+    step() {
+      if (this.smooth) {
+        let mx = 0;
+        for (let i = 0; i < this.h.length; i++) { this.h[i] *= .9; mx = Math.max(mx, Math.abs(this.h[i])); }
+        this.act = Math.max(this.act, 3);
+        if (mx < .03) { this.h.fill(0); this.smooth = false; this.act = 2; }
+      }
+      if (this.isDown && this.sp < 1.5 && !this.smooth) this.dig(this.px, this.py, 0, 0, .3);
+      const lvl = this.isDown ? clamp(this.sp / 22, 0, 1) : 0;
+      Snd.loop('sand', lvl, 2800 + lvl * 2200, .6, .2);
+      this.sp *= .8;
+      for (const p of this.parts) { p.x += p.vx; p.y += p.vy; p.vy += .3; p.life--; }
+      this.parts = this.parts.filter(p => p.life > 0);
+      if (this.act > 0) {
+        if (!this.smooth) this.erode();
+        this.render();
+        if (--this.act === 0) this.bb = { x0: this.gw, y0: this.gh, x1: 0, y1: 0 };
+      }
+    },
+    exit() { Snd.loop('sand', 0, 3000, .6, .2); },
+    draw(c) {
+      const { bx, by, bw, bh } = this;
+      c.save();
+      c.shadowColor = 'rgba(35,45,60,.28)'; c.shadowBlur = 28; c.shadowOffsetY = 12;
+      rrect(c, bx - 12, by - 12, bw + 24, bh + 24, 26); c.fillStyle = '#f8f6f2'; c.fill();
+      c.restore();
+      c.save(); rrect(c, bx, by, bw, bh, 16); c.clip();
+      c.imageSmoothingEnabled = true; c.drawImage(this.off, bx, by, bw, bh);
+      c.globalAlpha = .6; c.fillStyle = GRAIN; c.fillRect(bx, by, bw, bh); c.globalAlpha = 1;
+      let g = c.createLinearGradient(0, by, 0, by + 26); g.addColorStop(0, 'rgba(0,0,0,.3)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.fillRect(bx, by, bw, 26);
+      g = c.createLinearGradient(bx, 0, bx + 26, 0); g.addColorStop(0, 'rgba(0,0,0,.26)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.fillRect(bx, by, 26, bh);
+      g = c.createLinearGradient(0, by + bh, 0, by + bh - 18); g.addColorStop(0, 'rgba(0,0,0,.12)'); g.addColorStop(1, 'rgba(0,0,0,0)');
+      c.fillStyle = g; c.fillRect(bx, by + bh - 18, bw, 18);
+      c.restore();
+      const col = this.colors[this.ci].h;
+      for (const p of this.parts) {
+        c.globalAlpha = clamp(p.life / 14, 0, 1); c.fillStyle = mix(p.col, '#ffffff', .2);
+        c.fillRect(p.x, p.y, 2.5, 2.5);
+      }
+      c.globalAlpha = 1;
+      if (this.isDown) {
+        c.beginPath(); c.arc(this.px, this.py, this.pr, 0, TAU);
+        c.lineWidth = 2; c.strokeStyle = 'rgba(255,255,255,.55)'; c.stroke();
+      }
+    }
+  };
+
+  /* ---------- toy picker ---------- */
+  const TOYS = { butter, bubbles, popit, sand };
+  const tabsEl = $('#tabs'), swEl = $('#swatches'), resetBtn = $('#reset');
+
+  for (const k of Object.keys(TOYS)) {
+    const t = TOYS[k], b = document.createElement('button');
+    b.type = 'button'; b.className = 'tab'; b.dataset.k = k; b.setAttribute('aria-pressed', 'false');
+    b.innerHTML = '<span class="dot"></span><span></span>';
+    b.lastChild.textContent = t.label;
+    b.addEventListener('click', () => setToy(k));
+    tabsEl.appendChild(b); t.tab = b;
+    t.tab.firstChild.style.background = t.colors[t.ci].h;
+  }
+
+  function renderSwatches() {
+    swEl.innerHTML = '';
+    toy.colors.forEach((c, i) => {
+      const b = document.createElement('button');
+      b.type = 'button'; b.className = 'sw'; b.style.background = c.h;
+      b.setAttribute('aria-label', c.n); b.setAttribute('aria-pressed', i === toy.ci);
+      b.addEventListener('click', () => {
+        toy.ci = i; toy.tab.firstChild.style.background = c.h;
+        swEl.querySelectorAll('.sw').forEach((s, j) => s.setAttribute('aria-pressed', j === i));
+        if (toy.recolor) toy.recolor();
+      });
+      swEl.appendChild(b);
+    });
+  }
+
+  function setToy(k) {
+    if (toy && toy.exit) toy.exit();
+    toy = TOYS[k];
+    document.documentElement.style.setProperty('--bg', toy.bg);
+    tabsEl.querySelectorAll('.tab').forEach(t => t.setAttribute('aria-pressed', t.dataset.k === k));
+    renderSwatches();
+    resetBtn.textContent = toy.resetLabel;
+    hintEl.textContent = toy.hint; hintEl.classList.remove('gone');
+    toy.build();
+  }
+  resetBtn.addEventListener('click', () => { Snd.init(); Snd.resume(); toy.reset(); });
+
+  /* ---------- sound toggle ---------- */
+  const soundBtn = $('#soundBtn');
+  soundBtn.addEventListener('click', () => {
+    Snd.init(); Snd.resume();
+    Snd.on = !Snd.on;
+    soundBtn.setAttribute('aria-pressed', Snd.on);
+    soundBtn.textContent = Snd.on ? 'Sound on' : 'Sound off';
+    if (!Snd.on) Snd.loop('sand', 0, 3000, .6, .2);
+  });
+
+  /* ---------- pointer input ---------- */
+  let down = false;
+  const pos = e => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  cv.addEventListener('pointerdown', e => {
+    if (e.button > 0) return;
+    Snd.init(); Snd.resume();
+    cv.setPointerCapture(e.pointerId);
+    down = true; hintEl.classList.add('gone');
+    const p = pos(e); if (toy.down) toy.down(p.x, p.y);
+    e.preventDefault();
+  });
+  cv.addEventListener('pointermove', e => { const p = pos(e); if (toy.move) toy.move(p.x, p.y, down); });
+  const end = () => { if (!down) return; down = false; if (toy.up) toy.up(); };
+  cv.addEventListener('pointerup', end);
+  cv.addEventListener('pointercancel', end);
+
+  /* ---------- size + loop ---------- */
+  function resize() {
+    const r = stage.getBoundingClientRect(), dpr = Math.min(2, window.devicePixelRatio || 1);
+    W = r.width; H = r.height;
+    cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr);
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    if (toy) toy.build();
+  }
+  new ResizeObserver(resize).observe(stage);
+
+  let last = performance.now(), acc = 0;
+  function frame(t) {
+    acc += Math.min(50, t - last); last = t;
+    let n = 0;
+    while (acc >= 16.667 && n < 4) { if (toy.step) toy.step(); acc -= 16.667; n++; }
+    if (n === 4) acc = 0;
+    ctx.clearRect(0, 0, W, H);
+    toy.draw(ctx);
+    requestAnimationFrame(frame);
+  }
+
+  resize();
+  setToy('butter');
+  requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
